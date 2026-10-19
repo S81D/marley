@@ -38,8 +38,12 @@ struct AppOptions {
   std::string deex_log_file;       // JSON-lines log of every MARLEY call
   std::string had_csv_file;        // one row per secondary of every
                                    // non-elastic hadronic interaction
+  std::string tally_prefix;        // SecondaryTally CSV tables (--tally)
+  double tally_min_blip_MeV = 0.05; // blips below this are not written
   double record_min_ekin_MeV = 0.; // e+/e-/gamma below this are not written
   bool store_trajectories = true;  // polyline points for charged tracks
+  bool compact_elastic = false;    // neutral elastic scatters as trajectory
+                                   // points, recoils not recorded
 };
 
 /// Parses argv into opts. Returns false (after printing usage) on error.

@@ -139,7 +139,13 @@ void HistoryRecorder::begin_event( const G4Event* event ) {
   G4MarleyDeexRecorder::Instance().clear_pending();
 }
 
-void HistoryRecorder::end_event( const G4Event* ) {
+void HistoryRecorder::end_event( const G4Event* event ) {
+  // The event that finds the HepMC3 input exhausted has no primaries
+  if ( event->GetNumberOfPrimaryVertex() == 0 ) {
+    event_.reset();
+    open_.clear();
+    return;
+  }
   const auto& gen = CurrentGenEventInfo();
   if ( !opts_.hepmc_in_file.empty() && gen.input_index >= 0 ) {
     event_->add_attribute( "gen_input_index",
@@ -276,6 +282,7 @@ void HistoryRecorder::write_deex_log( const G4Step* step,
 }
 
 void HistoryRecorder::step( const G4Step* step ) {
+  last_deex_ids_.clear();
   const G4Track* trk = step->GetTrack();
   auto it = open_.find( trk->GetTrackID() );
   if ( it == open_.end() ) return;
@@ -293,6 +300,7 @@ void HistoryRecorder::step( const G4Step* step ) {
   auto recs = G4MarleyDeexRecorder::Instance().take_pending();
   std::vector< long > matched_ids;
   auto accepted = match_marley( recs, secs, matched_ids );
+  last_deex_ids_ = matched_ids;
   if ( ptype == fHadronic ) {
     ++calls_per_step_[ static_cast<int>( recs.size() ) ];
     if ( secs.empty() && trk->GetTrackStatus() == fAlive
@@ -349,6 +357,26 @@ void HistoryRecorder::step( const G4Step* step ) {
     || status == fSuspend );
   const bool charged = ( trk->GetDefinition()->GetPDGCharge() != 0. );
   const bool transport = ( ptype == fTransportation || ptype == fNotDefined );
+
+  // --compact-elastic: an elastic scatter of a neutral track is stored as a
+  // trajectory point (at least 1 cm from the previous one) instead of a
+  // vertex, and its recoil nucleus is not recorded. A thermalising neutron
+  // makes hundreds of such scatters; this keeps the file viewable.
+  if ( opts_.compact_elastic && ptype == fHadronic && !charged && alive
+    && pname.find( "Elastic" ) != std::string::npos
+    && pname.find( "Inelastic" ) == std::string::npos )
+  {
+    const G4ThreeVector p = post->GetPosition();
+    if ( (p - o.last_pos).mag() > 10.*mm && o.traj.size() < 4*5000 ) {
+      push_point( o, p, post->GetGlobalTime()/ns );
+      o.last_pos = p;
+    }
+    for ( const auto* s : secs ) {
+      const_cast< G4Track* >( s )->SetUserInformation(
+        new HistoryTrackInfo(nullptr, false) );
+    }
+    return;
+  }
 
   std::vector< bool > keep( secs.size() );
   int n_keep = 0;

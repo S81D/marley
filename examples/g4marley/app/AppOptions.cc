@@ -16,6 +16,10 @@ namespace {
       "  --deex-log FILE      JSON-lines log of every MARLEY call\n"
       "  --had-csv FILE       CSV, one row per secondary of every non-elastic\n"
       "                       hadronic interaction (compact; for big samples)\n"
+      "  --tally PREFIX       CSV tables of secondary activity: PREFIX_events,\n"
+      "                       _prims, _ints, _secs, _blips.csv (see SecondaryTally.hh)\n"
+      "  --tally-min-blip E   don't write blips with deposited energy < E MeV\n"
+      "                       (default 0.05)\n"
       "  -p LIST              reference physics list (default QGSP_BERT_HP);\n"
       "                       BERT_ONLY = EM + Bertini neutron inelastic only\n"
       "                       (reproduces the original gpvm test setup)\n"
@@ -42,6 +46,8 @@ namespace {
       "  --gun-iso            isotropic gun direction (default +z)\n"
       "  --record-min-ekin E  don't write e+/e-/gamma with KE < E MeV\n"
       "  --no-traj            don't store trajectory points\n"
+      "  --compact-elastic    store elastic scatters of neutral particles as\n"
+      "                       trajectory points, not vertices; drop their recoils\n"
       "  -v N                 g4marley verbosity (1 = one line per MARLEY call)\n"
       "  --g4verbose N        Geant4 tracking/run verbosity\n";
   }
@@ -62,6 +68,10 @@ bool parse_app_options( int argc, char* argv[], AppOptions& o ) {
       else if ( a == "-o" ) o.hepmc_file = next();
       else if ( a == "--deex-log" ) o.deex_log_file = next();
       else if ( a == "--had-csv" ) o.had_csv_file = next();
+      else if ( a == "--tally" ) o.tally_prefix = next();
+      else if ( a == "--tally-min-blip" ) {
+        o.tally_min_blip_MeV = std::stod( next() );
+      }
       else if ( a == "-p" ) o.physics_list = next();
       else if ( a == "--deex" ) {
         o.deex_mode = next();
@@ -114,6 +124,7 @@ bool parse_app_options( int argc, char* argv[], AppOptions& o ) {
         o.record_min_ekin_MeV = std::stod( next() );
       }
       else if ( a == "--no-traj" ) o.store_trajectories = false;
+      else if ( a == "--compact-elastic" ) o.compact_elastic = true;
       else if ( a == "-v" ) o.deex.verbose = std::stoi( next() );
       else if ( a == "--g4verbose" ) o.g4_verbose = std::stoi( next() );
       else if ( !a.empty() && a[0] != '-' ) o.macro = a;

@@ -71,6 +71,11 @@ class HistoryRecorder {
     void set_run_attribute( const std::string& key, const std::string& value )
       { run_attrs_[key] = value; }
 
+    /// MARLEY call id of each secondary of the last step() (0 = not a
+    /// MARLEY product), for other recorders that run after this one
+    const std::vector< long >& last_step_deex_ids() const
+      { return last_deex_ids_; }
+
   private:
 
     struct OpenTrack {
@@ -108,6 +113,7 @@ class HistoryRecorder {
     std::ofstream had_csv_;
     long had_vertex_counter_ = 0;
     int current_event_ = -1;
+    std::vector< long > last_deex_ids_;
 
     // Per-event and per-run diagnostics
     long evt_marley_accepted_ = 0;

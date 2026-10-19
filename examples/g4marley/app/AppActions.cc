@@ -26,6 +26,7 @@
 
 #include "AppActions.hh"
 #include "HistoryRecorder.hh"
+#include "SecondaryTally.hh"
 
 G4VPhysicalVolume* DetectorConstruction::Construct() {
   auto* lar = G4NistManager::Instance()->FindOrBuildMaterial( "G4_lAr" );
@@ -138,20 +139,26 @@ void RunAction::EndOfRunAction( const G4Run* run ) {
 
 void EventAction::BeginOfEventAction( const G4Event* event ) {
   rec_->begin_event( event );
+  if ( tally_ ) tally_->begin_event( event );
 }
 
 void EventAction::EndOfEventAction( const G4Event* event ) {
+  if ( tally_ ) tally_->end_event( event );
   rec_->end_event( event );
 }
 
 void TrackingAction::PreUserTrackingAction( const G4Track* track ) {
   rec_->pre_track( track );
+  if ( tally_ ) tally_->pre_track( track );
 }
 
 void TrackingAction::PostUserTrackingAction( const G4Track* track ) {
   rec_->post_track( track );
+  if ( tally_ ) tally_->post_track( track );
 }
 
 void SteppingAction::UserSteppingAction( const G4Step* step ) {
   rec_->step( step );
+  // After the recorder: it matches MARLEY records to this step's secondaries
+  if ( tally_ ) tally_->step( step, rec_->last_step_deex_ids() );
 }

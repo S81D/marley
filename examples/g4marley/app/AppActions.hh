@@ -19,6 +19,7 @@
 class G4ParticleGun;
 class G4ParticleDefinition;
 class HistoryRecorder;
+class SecondaryTally;
 namespace HepMC3 { class ReaderAscii; }
 
 /// Information about the input (generator) event behind the current Geant4
@@ -68,28 +69,35 @@ class RunAction : public G4UserRunAction {
 
 class EventAction : public G4UserEventAction {
   public:
-    explicit EventAction( std::shared_ptr< HistoryRecorder > rec ) : rec_( rec ) {}
+    EventAction( std::shared_ptr< HistoryRecorder > rec,
+      std::shared_ptr< SecondaryTally > tally = nullptr )
+      : rec_( rec ), tally_( tally ) {}
     void BeginOfEventAction( const G4Event* event ) override;
     void EndOfEventAction( const G4Event* event ) override;
   private:
     std::shared_ptr< HistoryRecorder > rec_;
+    std::shared_ptr< SecondaryTally > tally_;  // optional (--tally)
 };
 
 class TrackingAction : public G4UserTrackingAction {
   public:
-    explicit TrackingAction( std::shared_ptr< HistoryRecorder > rec )
-      : rec_( rec ) {}
+    TrackingAction( std::shared_ptr< HistoryRecorder > rec,
+      std::shared_ptr< SecondaryTally > tally = nullptr )
+      : rec_( rec ), tally_( tally ) {}
     void PreUserTrackingAction( const G4Track* track ) override;
     void PostUserTrackingAction( const G4Track* track ) override;
   private:
     std::shared_ptr< HistoryRecorder > rec_;
+    std::shared_ptr< SecondaryTally > tally_;
 };
 
 class SteppingAction : public G4UserSteppingAction {
   public:
-    explicit SteppingAction( std::shared_ptr< HistoryRecorder > rec )
-      : rec_( rec ) {}
+    SteppingAction( std::shared_ptr< HistoryRecorder > rec,
+      std::shared_ptr< SecondaryTally > tally = nullptr )
+      : rec_( rec ), tally_( tally ) {}
     void UserSteppingAction( const G4Step* step ) override;
   private:
     std::shared_ptr< HistoryRecorder > rec_;
+    std::shared_ptr< SecondaryTally > tally_;
 };

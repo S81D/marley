@@ -140,7 +140,8 @@ endif()
 
 # ---- test application ----
 add_executable(g4marley
-  app/g4marley.cc app/AppOptions.cc app/AppActions.cc app/HistoryRecorder.cc)
+  app/g4marley.cc app/AppOptions.cc app/AppActions.cc app/HistoryRecorder.cc
+  app/SecondaryTally.cc)
 target_include_directories(g4marley PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/app)
 target_link_libraries(g4marley PRIVATE G4MarleyDeex)
 

@@ -30,6 +30,7 @@
 #include "G4MarleyDeexEngine.hh"
 #include "G4MarleyDeexPhysics.hh"
 #include "HistoryRecorder.hh"
+#include "SecondaryTally.hh"
 
 namespace {
 
@@ -105,11 +106,16 @@ int main( int argc, char* argv[] ) {
   rm->SetUserInitialization( list );
 
   auto recorder = std::make_shared< HistoryRecorder >( opts );
+  std::shared_ptr< SecondaryTally > tally;
+  if ( !opts.tally_prefix.empty() ) {
+    tally = std::make_shared< SecondaryTally >( opts.tally_prefix,
+      opts.tally_min_blip_MeV );
+  }
   rm->SetUserAction( new PrimaryGeneratorAction(opts) );
   rm->SetUserAction( new RunAction(recorder) );
-  rm->SetUserAction( new EventAction(recorder) );
-  rm->SetUserAction( new TrackingAction(recorder) );
-  rm->SetUserAction( new SteppingAction(recorder) );
+  rm->SetUserAction( new EventAction(recorder, tally) );
+  rm->SetUserAction( new TrackingAction(recorder, tally) );
+  rm->SetUserAction( new SteppingAction(recorder, tally) );
 
   rm->Initialize();
 
