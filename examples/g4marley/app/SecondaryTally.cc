@@ -5,7 +5,9 @@
 #include <set>
 
 #include "G4Event.hh"
+#include "G4HadronicInteraction.hh"
 #include "G4HadronicProcess.hh"
+#include "G4Material.hh"
 #include "G4Nucleus.hh"
 #include "G4ParticleDefinition.hh"
 #include "G4Step.hh"
@@ -20,6 +22,28 @@ namespace {
 
   // Marks a charged secondary whose blip is created when it starts tracking
   constexpr long NEW_BLIP = -2;
+
+  // Names of the models of a hadronic process whose energy range covers the
+  // projectile's kinetic energy, joined with '|' where ranges overlap (there
+  // Geant4 picks one at random, e.g. NeutronHP/Bertini at 19.9-20 MeV).
+  // G4HadronicProcess::GetHadronicInteraction(), which returns the model
+  // actually used, is protected in Geant4 10.6.
+  std::string model_names( const G4HadronicProcess& proc, double ke,
+    const G4Material* mat )
+  {
+    std::string out;
+    // GetHadronicInteractionList() is not const, but only reads here
+    auto& models = const_cast< G4HadronicProcess& >( proc )
+      .GetHadronicInteractionList();
+    for ( const G4HadronicInteraction* m : models ) {
+      if ( ke < m->GetMinEnergy() || ke > m->GetMaxEnergy() ) continue;
+      if ( mat && m->IsBlocked(mat) ) continue;
+      if ( !out.empty() ) out += '|';
+      out += m->GetModelName();
+    }
+    std::replace( out.begin(), out.end(), ',', ';' ); // CSV-safe
+    return out;
+  }
 
   bool contains( const std::string& s, const char* part ) {
     return s.find( part ) != std::string::npos;
@@ -38,7 +62,7 @@ SecondaryTally::SecondaryTally( const std::string& prefix,
     "tmax_int,edep,edep_recoil,n_esc,e_esc\n";
   ints_.open( prefix + "_ints.csv" );
   ints_ << "evt,iid,parent_iid,prim,prim_pdg,gen,proc,kind,proj_pdg,proj_KE,"
-    "tgt_Z,tgt_A,x,y,z,t,r,n_sec,n_marley\n";
+    "tgt_Z,tgt_A,x,y,z,t,r,n_sec,n_marley,model\n";
   secs_.open( prefix + "_secs.csv" );
   secs_ << "evt,iid,pdg,KE,deex\n";
   blips_.open( prefix + "_blips.csv" );
@@ -181,11 +205,13 @@ void SecondaryTally::step( const G4Step* step,
     }
 
     int tZ = 0, tA = 0;
+    std::string model;
     if ( const auto* hp = dynamic_cast< const G4HadronicProcess* >( proc ) ) {
       if ( const G4Nucleus* nuc = hp->GetTargetNucleus() ) {
         tZ = nuc->GetZ_asInt();
         tA = nuc->GetA_asInt();
       }
+      model = model_names( *hp, pre->GetKineticEnergy(), pre->GetMaterial() );
     }
     std::set< long > calls;
     for ( long id : deex_ids ) if ( id != 0 ) calls.insert( id );
@@ -196,7 +222,8 @@ void SecondaryTally::step( const G4Step* step,
       << trk->GetDefinition()->GetPDGEncoding() << ','
       << pre->GetKineticEnergy()/MeV << ',' << tZ << ',' << tA << ','
       << pos.x() << ',' << pos.y() << ',' << pos.z() << ',' << t << ',' << r
-      << ',' << sec_vec->size() << ',' << calls.size() << '\n';
+      << ',' << sec_vec->size() << ',' << calls.size() << ',' << model
+      << '\n';
 
     for ( size_t i = 0; i < sec_vec->size(); ++i ) {
       const G4Track* s = ( *sec_vec )[ i ];
