@@ -33,10 +33,12 @@
 #include "HepMC3/GenVertex.h"
 
 // MARLEY includes
+#include "marley/DecayScheme.hh"
 #include "marley/Error.hh"
 #include "marley/Generator.hh"
 #include "marley/JSON.hh"
 #include "marley/JSONConfig.hh"
+#include "marley/Level.hh"
 #include "marley/LevelDensityModel.hh"
 #include "marley/OpticalModel.hh"
 #include "marley/MassTable.hh"
@@ -88,6 +90,17 @@ namespace {
     return -1.;
   }
 
+  // True if a cascade emitted nothing but photons (and conversion electrons)
+  bool emits_only_photons( const G4MarleyDeexRecord& rec ) {
+    for ( size_t i = 0; i + 1 < rec.products.size(); ++i ) {
+      const int pdg = rec.products[i].pdg;
+      if ( pdg != marley_utils::PHOTON && pdg != marley_utils::ELECTRON ) {
+        return false;
+      }
+    }
+    return true;
+  }
+
 }
 
 G4MarleyDeexEngine::G4MarleyDeexEngine( const G4MarleyDeexConfig& config )
@@ -135,9 +148,10 @@ G4MarleyDeexEngine::Skip G4MarleyDeexEngine::check( const G4Fragment& frag )
 }
 
 bool G4MarleyDeexEngine::decay_with_attempts( const G4Fragment& frag,
-  G4MarleyDeexRecord& rec, std::string& last_error )
+  const G4MarleyDeexRequest& req, G4MarleyDeexRecord& rec,
+  std::string& last_error )
 {
-  auto& recorder = G4MarleyDeexRecorder::Instance();
+  auto& counters = G4MarleyDeexRecorder::Instance().counters();
   for ( int attempt = 1; attempt <= config_.max_attempts; ++attempt ) {
     rec = G4MarleyDeexRecord();
     rec.Z = frag.GetZ_asInt();
@@ -145,9 +159,10 @@ bool G4MarleyDeexEngine::decay_with_attempts( const G4Fragment& frag,
     rec.Ex = frag.GetExcitationEnergy();
     rec.p4 = frag.GetMomentum();
     rec.attempts = attempt;
+    rec.origin = req.origin;
     bool ok = false;
     try {
-      ok = this->try_decay_once( frag, rec );
+      ok = this->try_decay_once( frag, req, rec );
       if ( !ok ) last_error = "energy/particle bookkeeping failed";
     }
     catch ( const std::exception& e ) {
@@ -155,7 +170,9 @@ bool G4MarleyDeexEngine::decay_with_attempts( const G4Fragment& frag,
       last_error = e.what();
     }
     if ( ok ) return true;
-    ++recorder.counters().failed_attempts;
+    // Keep the evaporation path's counters as they were before the hand-off
+    if ( req.origin == 0 ) ++counters.failed_attempts;
+    else ++counters.hp_failed_attempts;
   }
   return false;
 }
@@ -193,17 +210,44 @@ bool G4MarleyDeexEngine::unwanted_cn_outcome( const G4MarleyDeexRecord& rec )
 bool G4MarleyDeexEngine::decay( const G4Fragment& frag,
   G4MarleyDeexRecord& rec )
 {
+  return this->decay( frag, G4MarleyDeexRequest(), rec );
+}
+
+bool G4MarleyDeexEngine::decay( const G4Fragment& frag,
+  const G4MarleyDeexRequest& req, G4MarleyDeexRecord& rec )
+{
   auto& counters = G4MarleyDeexRecorder::Instance().counters();
   auto start = std::chrono::steady_clock::now();
 
   std::string last_error;
-  bool ok = this->decay_with_attempts( frag, rec, last_error );
+  bool ok = this->decay_with_attempts( frag, req, rec, last_error );
 
+  int n_resample = 0;
+  if ( req.require_gamma_only ) {
+    // Condition the cascade on the channel the triggering cross section
+    // describes: once ParticleHP has emitted the evaluated hadrons (or
+    // after capture), the residual can only emit photons. Rejection
+    // sampling over (J, cascade) jointly, as for the compound nucleus below.
+    while ( ok && !emits_only_photons(rec)
+      && n_resample < config_.hp_max_resample )
+    {
+      G4MarleyDeexRecord trial;
+      ++n_resample;
+      if ( this->decay_with_attempts(frag, req, trial, last_error) ) {
+        rec = trial;
+      }
+    }
+    if ( ok && !emits_only_photons(rec) ) {
+      ok = false;
+      last_error = "no photon-only cascade in "
+        + std::to_string( n_resample ) + " resamplings";
+    }
+    counters.hp_gamma_resamples += n_resample;
+  }
   // Condition compound-nucleus decays on the channels the triggering
   // cross section actually contains. Rejection sampling over (J, decay)
   // jointly gives P(J, decay | accepted), as it should.
-  int n_resample = 0;
-  if ( ok && this->unwanted_cn_outcome(rec) ) {
+  else if ( ok && this->unwanted_cn_outcome(rec) ) {
     const auto key = std::make_tuple( rec.target_pdg, rec.proj_pdg,
       std::lround(rec.proj_KE * 1000.) );
     const bool known_closed = ( closed_channels_.count(key) > 0 );
@@ -211,7 +255,9 @@ bool G4MarleyDeexEngine::decay( const G4Fragment& frag,
     while ( this->unwanted_cn_outcome(rec) && n_resample < max_resample ) {
       G4MarleyDeexRecord trial;
       ++n_resample;
-      if ( this->decay_with_attempts(frag, trial, last_error) ) rec = trial;
+      if ( this->decay_with_attempts(frag, req, trial, last_error) ) {
+        rec = trial;
+      }
     }
     if ( this->unwanted_cn_outcome(rec) ) {
       ++counters.cn_resample_failed;
@@ -219,20 +265,40 @@ bool G4MarleyDeexEngine::decay( const G4Fragment& frag,
     }
   }
   rec.cn_resamples = n_resample;
-  counters.cn_resamples += n_resample;
+  if ( !req.require_gamma_only ) counters.cn_resamples += n_resample;
+  if ( !ok ) rec.error = last_error;
 
   auto stop = std::chrono::steady_clock::now();
   rec.cpu_ms = std::chrono::duration< double, std::milli >( stop - start )
     .count();
-  counters.cpu_ms += rec.cpu_ms;
+  if ( req.origin == 0 ) counters.cpu_ms += rec.cpu_ms;
+  else counters.hp_cpu_ms += rec.cpu_ms;
 
   if ( !ok && config_.verbose > 0 ) {
     G4cout << "[g4marley] MARLEY failed for Z=" << frag.GetZ_asInt() << " A="
       << frag.GetA_asInt() << " Ex=" << frag.GetExcitationEnergy()
       << " MeV after " << config_.max_attempts << " attempts (" << last_error
-      << "); using native Geant4" << G4endl;
+      << "); using " << ( req.origin == 0 ? "native Geant4"
+      : "ParticleHP's final state" ) << G4endl;
   }
   return ok;
+}
+
+marley::Level* G4MarleyDeexEngine::matching_level( int pdg, double Ex,
+  marley::DecayScheme*& ds )
+{
+  ds = gen_->get_structure_db().get_decay_scheme( pdg );
+  if ( !ds || ds->get_levels().empty() ) return nullptr;
+
+  // MARLEY keeps only bound levels; above the highest one its continuum
+  // (Hauser-Feshbach) treatment applies
+  if ( Ex > ds->get_levels().back()->energy() + config_.hp_level_tol ) {
+    return nullptr;
+  }
+  marley::Level* lev = ds->get_pointer_to_closest_level( Ex );
+  if ( !lev || lev->energy() <= 0. || !lev->has_gammas() ) return nullptr;
+  if ( std::abs(lev->energy() - Ex) > config_.hp_level_tol ) return nullptr;
+  return lev;
 }
 
 int G4MarleyDeexEngine::choose_spin_parity( const G4Fragment& frag,
@@ -390,22 +456,38 @@ bool G4MarleyDeexEngine::entrance_channel_spin_parity( const G4Fragment& frag,
 }
 
 bool G4MarleyDeexEngine::try_decay_once( const G4Fragment& frag,
-  G4MarleyDeexRecord& rec )
+  const G4MarleyDeexRequest& req, G4MarleyDeexRecord& rec )
 {
   const int Z = frag.GetZ_asInt();
   const int A = frag.GetA_asInt();
   const double Ex = frag.GetExcitationEnergy();
   const int pdg = marley_utils::get_nucleus_pid( Z, A );
 
+  // A residual sitting on a tabulated level (e.g. after an evaluated
+  // (n,n') to a discrete level) starts the gamma cascade on that level
+  marley::DecayScheme* ds = nullptr;
+  marley::Level* start_level = nullptr;
+  if ( req.allow_discrete_start ) start_level = this->matching_level( pdg, Ex,
+    ds );
+
   // MARLEY works with atomic masses. A Geant4 fragment is a bare nucleus,
   // so give it ionic charge Z (MARLEY then subtracts Z electron masses).
+  // On a level, MARLEY's bookkeeping uses the level energy; the (keV)
+  // difference to Geant4's Ex is absorbed by the rescaling below.
   const auto& mt = marley::MassTable::Instance();
   const double me = mt.get_particle_mass( marley_utils::ELECTRON );
   const double M_gs_marley = mt.get_atomic_mass( pdg ) - Z*me;
-  const double M_marley = M_gs_marley + Ex;
+  const double M_marley = M_gs_marley
+    + ( start_level ? start_level->energy() : Ex );
 
   int twoJ = -1, parity = 0;
-  rec.spin_source = this->choose_spin_parity( frag, twoJ, parity );
+  if ( start_level ) {
+    twoJ = start_level->twoJ();
+    parity = start_level->parity() ? 1 : -1;
+    rec.spin_source = 4;
+    rec.level_Ex = start_level->energy();
+  }
+  else rec.spin_source = this->choose_spin_parity( frag, twoJ, parity );
   rec.twoJ = twoJ;
   rec.parity = parity;
   if ( rec.spin_source == 2 ) {
@@ -436,8 +518,17 @@ bool G4MarleyDeexEngine::try_decay_once( const G4Fragment& frag,
       std::make_shared< HepMC3::IntAttribute >(parity) );
   }
 
-  marley::NucleusDecayer decayer;
-  decayer.process_event( ev, *gen_ );
+  if ( start_level ) {
+    // What NucleusDecayer itself does once a cascade reaches a bound level.
+    // do_cascade() moves the pointer it is given along the cascade, so give
+    // it a copy: 'residue' must keep pointing at the initial nucleus.
+    auto cascade_residue = residue;
+    ds->do_cascade( *start_level, ev, *gen_, cascade_residue );
+  }
+  else {
+    marley::NucleusDecayer decayer;
+    decayer.process_event( ev, *gen_ );
+  }
 
   // ---- Read back the cascade (for bookkeeping/annotation only) ----
   for ( const auto& vtx : ev.vertices() ) {

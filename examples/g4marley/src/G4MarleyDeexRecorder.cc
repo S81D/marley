@@ -29,6 +29,18 @@ namespace {
     return buf;
   }
 
+  // A JSON string literal (quotes, backslashes and control characters
+  // escaped)
+  std::string quoted( const std::string& s ) {
+    std::string out = "\"";
+    for ( char c : s ) {
+      if ( c == '"' || c == '\\' ) { out += '\\'; out += c; }
+      else if ( static_cast< unsigned char >( c ) < 0x20 ) out += ' ';
+      else out += c;
+    }
+    return out + "\"";
+  }
+
   std::string spin_parity( int twoJ, int parity ) {
     if ( twoJ < 0 ) return "";
     std::string s = ( twoJ % 2 == 0 ) ? std::to_string( twoJ / 2 )
@@ -122,7 +134,24 @@ std::string G4MarleyDeexRecord::to_json() const {
       << ',' << num( s.daughter_Ex ) << ',' << s.daughter_twoJ << ','
       << s.daughter_parity << ',' << num( s.time_ns ) << ']';
   }
-  os << "]}";
+  os << ']';
+  // NeutronHP hand-off fields. Records of the evaporation path (origin 0)
+  // keep exactly the format they had before the hand-off existed.
+  if ( origin != 0 ) {
+    os << ",\"orig\":" << origin << ",\"shadow\":" << ( shadow ? 1 : 0 )
+      << ",\"lev\":" << num( level_Ex ) << ",\"err\":" << quoted( error )
+      << ",\"hp\":{\"st\":" << quoted( hp.status ) << ",\"topo\":"
+      << quoted( hp.topology ) << ",\"tgt\":" << hp.target_pdg
+      << ",\"projKE\":" << num( hp.proj_KE ) << ",\"had\":" << hp.hadron_pdg
+      << ",\"hadKE\":" << num( hp.hadron_KE ) << ",\"ion\":" << hp.hp_ion_pdg
+      << ",\"exr\":" << num( hp.Ex_rec ) << ",\"g\":[";
+    for ( size_t i = 0; i < hp.hp_gammas.size(); ++i ) {
+      if ( i ) os << ',';
+      os << num( hp.hp_gammas[i] );
+    }
+    os << "]}";
+  }
+  os << '}';
   return os.str();
 }
 
@@ -159,4 +188,27 @@ void G4MarleyDeexRecorder::print_summary( std::ostream& os ) const {
     os << " (" << c.cpu_ms / c.marley_calls << " ms/call)";
   }
   os << "\n========================================\n";
+
+  if ( c.hp_calls == 0 ) return;
+  const long n_marley_runs = c.hp_marley + c.hp_shadow;
+  os << "==== g4marley NeutronHP hand-off ====\n"
+     << "  ParticleHP interactions seen    : " << c.hp_calls
+     << "  (no reaction: " << c.hp_unchanged << ")\n"
+     << "  MARLEY products given to Geant4 : " << c.hp_marley << '\n'
+     << "  MARLEY run in shadow mode       : " << c.hp_shadow << '\n'
+     << "  ParticleHP final state kept     : " << c.hp_kept << '\n'
+     << "  cascades from a tabulated level : " << c.hp_discrete_starts << '\n'
+     << "  photon-only resamplings         : " << c.hp_gamma_resamples
+     << "  (failed attempts: " << c.hp_failed_attempts << ")\n"
+     << "  CPU time inside MARLEY          : " << c.hp_cpu_ms / 1000. << " s";
+  if ( n_marley_runs > 0 ) {
+    os << " (" << c.hp_cpu_ms / n_marley_runs << " ms/call)";
+  }
+  os << "\n  outcomes (process, channel, target: result):\n";
+  for ( const auto& kv : c.hp_outcomes ) {
+    char buf[16];
+    std::snprintf( buf, sizeof(buf), "%10ld", kv.second );
+    os << "    " << buf << "  " << kv.first << '\n';
+  }
+  os << "=====================================\n";
 }

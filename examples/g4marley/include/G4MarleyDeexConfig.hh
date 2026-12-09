@@ -32,6 +32,19 @@ enum class G4MarleySpinModel {
   Auto
 };
 
+/// What the NeutronHP hand-off (G4MarleyHPModel) does with one ParticleHP
+/// process (inelastic or capture)
+enum class G4MarleyHPMode {
+  /// No wrapper installed: stock ParticleHP
+  Off,
+  /// MARLEY de-excites the rebuilt residual on the side and the call is
+  /// recorded, but ParticleHP's final state is returned unchanged. A run is
+  /// then identical to stock Geant4 (MARLEY has its own random generator).
+  Shadow,
+  /// MARLEY's photons and residual replace ParticleHP's photons and residual
+  Marley
+};
+
 struct G4MarleyDeexConfig {
 
   /// Fragments with excitation energy below this value (MeV) are passed to
@@ -101,4 +114,25 @@ struct G4MarleyDeexConfig {
   /// native Geant4 evaporation. Useful for A/B comparisons with identical
   /// model routing (e.g., Bertini still using PreCompound).
   bool use_marley = true;
+
+  /// If false, G4MarleyDeexPhysics leaves Bertini and the PRECO excitation
+  /// handlers alone (steps 1 and 2) and only installs the NeutronHP
+  /// hand-off. This gives "stock Geant4 + MARLEY for NeutronHP only".
+  bool install_evaporation = true;
+
+  // ---- NeutronHP hand-off (G4MarleyHPModel) ----
+  G4MarleyHPMode hp_inelastic = G4MarleyHPMode::Off;
+  G4MarleyHPMode hp_capture = G4MarleyHPMode::Off;
+
+  /// A rebuilt residual whose excitation energy lies within this distance
+  /// (MeV) of a tabulated MARLEY level starts its gamma cascade on that level,
+  /// with the level's own J^pi and measured branching ratios. Otherwise it
+  /// starts with a Hauser-Feshbach step.
+  double hp_level_tol = 5e-3;
+
+  /// The HP residual decays by photons only: ParticleHP has already emitted
+  /// every hadron of the evaluated channel. MARLEY cascades that emit a
+  /// hadron are resampled up to this many times; then ParticleHP's own final
+  /// state is kept.
+  int hp_max_resample = 100;
 };

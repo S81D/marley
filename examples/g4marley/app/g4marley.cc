@@ -63,6 +63,15 @@ namespace {
       }
   };
 
+  const char* hp_mode_name( G4MarleyHPMode m ) {
+    switch ( m ) {
+      case G4MarleyHPMode::Off: return "hp";
+      case G4MarleyHPMode::Shadow: return "shadow";
+      case G4MarleyHPMode::Marley: return "marley";
+    }
+    return "?";
+  }
+
   const char* spin_model_name( G4MarleySpinModel m ) {
     switch ( m ) {
       case G4MarleySpinModel::MarleyDefault: return "marley-default";
@@ -97,9 +106,12 @@ int main( int argc, char* argv[] ) {
   }
 
   // Install MARLEY de-excitation (must be registered after the hadronic
-  // physics so that all models exist when its ConstructProcess() runs)
+  // physics so that all models exist when its ConstructProcess() runs).
+  // With --deex off it is still needed for the NeutronHP hand-off alone.
+  const bool hp_handoff = opts.deex.hp_inelastic != G4MarleyHPMode::Off
+    || opts.deex.hp_capture != G4MarleyHPMode::Off;
   G4MarleyDeexPhysics* deex_phys = nullptr;
-  if ( opts.deex_mode != "off" ) {
+  if ( opts.deex_mode != "off" || hp_handoff ) {
     deex_phys = new G4MarleyDeexPhysics( opts.deex );
     list->RegisterPhysics( deex_phys );
   }
@@ -139,6 +151,16 @@ int main( int argc, char* argv[] ) {
   if ( deex_phys && deex_phys->engine() ) {
     recorder->set_run_attribute( "marley_seed",
       std::to_string(deex_phys->engine()->config().seed) );
+  }
+  if ( hp_handoff ) {
+    recorder->set_run_attribute( "hp_inelastic",
+      hp_mode_name(opts.deex.hp_inelastic) );
+    recorder->set_run_attribute( "hp_capture",
+      hp_mode_name(opts.deex.hp_capture) );
+    if ( deex_phys && deex_phys->hp_engine() ) {
+      recorder->set_run_attribute( "marley_hp_seed",
+        std::to_string(deex_phys->hp_engine()->config().seed) );
+    }
   }
   if ( opts.hepmc_in_file.empty() ) {
     recorder->set_run_attribute( "gun", opts.gun_particle + " "

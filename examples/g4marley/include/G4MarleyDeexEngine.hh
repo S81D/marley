@@ -19,8 +19,27 @@
 class G4Fragment;
 
 namespace marley {
+  class DecayScheme;
   class Generator;
+  class Level;
 }
+
+/// Conditions for one decay request. The defaults are what
+/// G4MarleyEvaporation uses.
+struct G4MarleyDeexRequest {
+  /// Copied into G4MarleyDeexRecord::origin (0 evaporation, 1 NeutronHP
+  /// inelastic, 2 NeutronHP capture)
+  int origin = 0;
+  /// Resample until the cascade emits only photons (and conversion
+  /// electrons), at most G4MarleyDeexConfig::hp_max_resample times; fail if
+  /// none is found. Replaces the compound-nucleus conditioning (cn_reject_*).
+  bool require_gamma_only = false;
+  /// If Ex is within G4MarleyDeexConfig::hp_level_tol of a tabulated level,
+  /// run MARLEY's discrete gamma cascade from that level (its J^pi and
+  /// measured branching ratios). MARLEY's NucleusDecayer would instead start
+  /// any externally supplied nucleus with a continuum (Hauser-Feshbach) step.
+  bool allow_discrete_start = false;
+};
 
 /// Owns a de-excitation-only marley::Generator and converts between Geant4
 /// fragments and MARLEY's HepMC3 event record.
@@ -50,12 +69,21 @@ class G4MarleyDeexEngine {
 
     /// De-excite a fragment. On success fills the record (products in the
     /// fragment's frame, residual last) and returns true. On failure returns
-    /// false and the caller should fall back to the native Geant4 model.
+    /// false (reason in rec.error) and the caller should fall back to the
+    /// native Geant4 model.
     bool decay( const G4Fragment& frag, G4MarleyDeexRecord& rec );
+    bool decay( const G4Fragment& frag, const G4MarleyDeexRequest& req,
+      G4MarleyDeexRecord& rec );
 
   private:
 
-    bool try_decay_once( const G4Fragment& frag, G4MarleyDeexRecord& rec );
+    bool try_decay_once( const G4Fragment& frag, const G4MarleyDeexRequest& req,
+      G4MarleyDeexRecord& rec );
+
+    /// The tabulated level of nucleus pdg within hp_level_tol of Ex, or
+    /// nullptr (also for the ground state, and above the highest bound level,
+    /// where MARLEY's continuum applies). ds is set to the decay scheme.
+    marley::Level* matching_level( int pdg, double Ex, marley::DecayScheme*& ds );
 
     /// Returns the spin source used (see G4MarleyDeexRecord::spin_source)
     int choose_spin_parity( const G4Fragment& frag, int& twoJ, int& parity );
@@ -71,7 +99,8 @@ class G4MarleyDeexEngine {
     bool unwanted_cn_outcome( const G4MarleyDeexRecord& rec ) const;
 
     /// One attempt-loop (up to max_attempts) of try_decay_once
-    bool decay_with_attempts( const G4Fragment& frag, G4MarleyDeexRecord& rec,
+    bool decay_with_attempts( const G4Fragment& frag,
+      const G4MarleyDeexRequest& req, G4MarleyDeexRecord& rec,
       std::string& last_error );
 
     G4MarleyDeexConfig config_;

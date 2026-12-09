@@ -298,6 +298,18 @@ void HistoryRecorder::step( const G4Step* step ) {
 
   // ---- MARLEY bookkeeping (independent of what is written) ----
   auto recs = G4MarleyDeexRecorder::Instance().take_pending();
+  // NeutronHP hand-off records whose products did not go to Geant4 (shadow
+  // mode, or ParticleHP's final state kept) are only logged: they are not
+  // matched to secondaries and not counted as MARLEY calls.
+  std::vector< G4MarleyDeexRecord > hp_only;
+  for ( auto r = recs.begin(); r != recs.end(); ) {
+    if ( r->origin != 0 && r->hp.status != "marley" ) {
+      hp_only.push_back( std::move(*r) );
+      r = recs.erase( r );
+    }
+    else ++r;
+  }
+  write_deex_log( step, hp_only, {} );
   std::vector< long > matched_ids;
   auto accepted = match_marley( recs, secs, matched_ids );
   last_deex_ids_ = matched_ids;

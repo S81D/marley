@@ -126,7 +126,8 @@ add_library(G4MarleyDeex SHARED
   src/G4MarleyDeexEngine.cc
   src/G4MarleyDeexRecorder.cc
   src/G4MarleyEvaporation.cc
-  src/G4MarleyDeexPhysics.cc)
+  src/G4MarleyDeexPhysics.cc
+  src/G4MarleyHPModel.cc)
 target_include_directories(G4MarleyDeex PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/include ${Geant4_INCLUDE_DIRS})
 target_compile_definitions(G4MarleyDeex PUBLIC ${Geant4_DEFINITIONS})

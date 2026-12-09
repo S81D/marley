@@ -9,6 +9,13 @@
 
 namespace {
 
+  G4MarleyHPMode parse_hp_mode( const std::string& m, const std::string& opt ) {
+    if ( m == "hp" ) return G4MarleyHPMode::Off;
+    if ( m == "shadow" ) return G4MarleyHPMode::Shadow;
+    if ( m == "marley" ) return G4MarleyHPMode::Marley;
+    throw std::runtime_error( "bad " + opt + " (hp, shadow or marley)" );
+  }
+
   void print_usage( const char* exe ) {
     std::cout << "Usage: " << exe << " [options] [macro.mac]\n"
       "  -n N                 number of events (default 10)\n"
@@ -26,6 +33,14 @@ namespace {
       "  --deex MODE          marley | native | off (default marley)\n"
       "                         native: plug-in installed, all fragments to G4\n"
       "                         off:    stock Geant4, plug-in not installed\n"
+      "  --hp-inelastic MODE  NeutronHP inelastic residues: hp (stock, default),\n"
+      "                       shadow (MARLEY run and logged, HP output kept) or\n"
+      "                       marley (MARLEY replaces HP's photons + residual).\n"
+      "                       Works with any --deex, including off\n"
+      "  --hp-capture MODE    the same for NeutronHP capture\n"
+      "  --hp-level-tol E     start on a tabulated level within E MeV (5e-3)\n"
+      "  --hp-max-resample N  photon-only resamplings before HP's own final\n"
+      "                       state is kept (default 100)\n"
       "  --bertini-deex MODE  precompound | cascade (default precompound)\n"
       "  --spin MODEL         auto | ld | marley | fixed:2J:P (default auto)\n"
       "                         auto: entrance channel for an un-decayed compound\n"
@@ -77,6 +92,16 @@ bool parse_app_options( int argc, char* argv[], AppOptions& o ) {
         o.deex_mode = next();
         if ( o.deex_mode != "marley" && o.deex_mode != "native"
           && o.deex_mode != "off" ) throw std::runtime_error( "bad --deex" );
+      }
+      else if ( a == "--hp-inelastic" ) {
+        o.deex.hp_inelastic = parse_hp_mode( next(), a );
+      }
+      else if ( a == "--hp-capture" ) {
+        o.deex.hp_capture = parse_hp_mode( next(), a );
+      }
+      else if ( a == "--hp-level-tol" ) o.deex.hp_level_tol = std::stod( next() );
+      else if ( a == "--hp-max-resample" ) {
+        o.deex.hp_max_resample = std::stoi( next() );
       }
       else if ( a == "--bertini-deex" ) {
         std::string m = next();
@@ -137,5 +162,6 @@ bool parse_app_options( int argc, char* argv[], AppOptions& o ) {
     return false;
   }
   o.deex.use_marley = ( o.deex_mode == "marley" );
+  o.deex.install_evaporation = ( o.deex_mode != "off" );
   return true;
 }

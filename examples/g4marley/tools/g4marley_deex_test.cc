@@ -5,6 +5,12 @@
 /// Usage: g4marley_deex_test Z A Ex_MeV N MODE OUT_PREFIX [options]
 ///   MODE = marley | native
 ///   options: --spin ld|marley|fixed:2J:P   --seed N   --verbose N
+///            --gamma-only   --discrete-start   --level-tol MeV
+///
+/// --gamma-only and --discrete-start (marley mode) call the engine directly,
+/// with the conditions the NeutronHP hand-off (G4MarleyHPModel) uses:
+/// resample until the cascade emits only photons, and start on a tabulated
+/// level within --level-tol of Ex. G4ExcitationHandler is then not involved.
 ///
 /// Writes OUT_PREFIX_products.csv (one row per emitted particle) and
 /// OUT_PREFIX_decays.csv (one row per decay with energy/momentum balance).
@@ -39,12 +45,14 @@
 #include "G4MarleyDeexEngine.hh"
 #include "G4MarleyDeexRecorder.hh"
 #include "G4MarleyEvaporation.hh"
+#include "G4MarleyHPModel.hh"
 
 int main( int argc, char* argv[] ) {
 
   if ( argc < 7 ) {
     std::cout << "Usage: " << argv[0] << " Z A Ex_MeV N marley|native"
-      " OUT_PREFIX [--spin ld|marley|fixed:2J:P] [--seed N] [--verbose N]\n";
+      " OUT_PREFIX [--spin ld|marley|fixed:2J:P] [--seed N] [--verbose N]"
+      " [--gamma-only] [--discrete-start] [--level-tol MeV]\n";
     return 1;
   }
   const int Z = std::stoi( argv[1] );
@@ -55,10 +63,16 @@ int main( int argc, char* argv[] ) {
   const std::string prefix = argv[6];
 
   G4MarleyDeexConfig cfg;
+  G4MarleyDeexRequest req; // used only with --gamma-only / --discrete-start
   long seed = 4242;
   for ( int i = 7; i < argc; ++i ) {
     std::string a = argv[i];
     if ( a == "--seed" && i + 1 < argc ) seed = std::stol( argv[++i] );
+    else if ( a == "--gamma-only" ) req.require_gamma_only = true;
+    else if ( a == "--discrete-start" ) req.allow_discrete_start = true;
+    else if ( a == "--level-tol" && i + 1 < argc ) {
+      cfg.hp_level_tol = std::stod( argv[++i] );
+    }
     else if ( a == "--verbose" && i + 1 < argc ) cfg.verbose = std::stoi( argv[++i] );
     else if ( a == "--spin" && i + 1 < argc ) {
       std::string m = argv[++i];
@@ -114,11 +128,33 @@ int main( int argc, char* argv[] ) {
 
   auto& recorder = G4MarleyDeexRecorder::Instance();
   std::map< std::string, long > mult;
+  const bool direct = engine
+    && ( req.require_gamma_only || req.allow_discrete_start );
+  long n_failed = 0, n_level_starts = 0, n_resamples = 0;
 
   for ( long d = 0; d < N; ++d ) {
     G4Fragment frag( A, Z, p4_initial );
     auto t0 = std::chrono::steady_clock::now();
-    G4ReactionProductVector* products = handler->BreakItUp( frag );
+    G4ReactionProductVector* products = nullptr;
+    if ( direct ) {
+      // Straight to the engine, as G4MarleyHPModel calls it
+      products = new G4ReactionProductVector;
+      G4MarleyDeexRecord rec;
+      if ( engine->decay(frag, req, rec) ) {
+        for ( const auto& prod : rec.products ) {
+          auto* rp = new G4ReactionProduct(
+            G4MarleyHPModel::particle_definition(prod.pdg) );
+          rp->SetMomentum( prod.p4.vect() );
+          rp->SetTotalEnergy( prod.p4.e() );
+          products->push_back( rp );
+        }
+        if ( rec.level_Ex >= 0. ) ++n_level_starts;
+      }
+      else ++n_failed;
+      n_resamples += rec.cn_resamples;
+      recorder.add( std::move(rec) );
+    }
+    else products = handler->BreakItUp( frag );
     double ms = std::chrono::duration< double, std::milli >(
       std::chrono::steady_clock::now() - t0 ).count();
 
@@ -160,6 +196,12 @@ int main( int argc, char* argv[] ) {
     << " decays, mode " << mode << "\nAverage multiplicities:\n";
   for ( const auto& kv : mult ) {
     std::cout << "  " << kv.first << ": " << double( kv.second ) / N << '\n';
+  }
+  if ( direct ) {
+    std::cout << "Direct engine calls (gamma-only " << req.require_gamma_only
+      << ", discrete start " << req.allow_discrete_start << "): " << n_failed
+      << " failed, " << n_level_starts << " started on a tabulated level, "
+      << double( n_resamples ) / N << " photon-only resamplings per decay\n";
   }
   if ( engine ) recorder.print_summary( std::cout );
   delete handler;
